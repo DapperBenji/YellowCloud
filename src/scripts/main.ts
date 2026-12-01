@@ -1,34 +1,26 @@
-/* jshint esversion: 8 */
-/* jshint browser: true */
-/* jshint node: true */
-/* jshint -W117 */
-/* global chrome */
-
-"use strict";
+import insignia from 'insignia'
+import { getLocalStorage, setLocalStorage, resetLocalStorage, getCookie, match } from './helpers'
+import { defaultFilter, defaultMenus } from './constants'
+import { GlobalSettings, FilterItem, KeyVal } from './types'
 
 // =============================================================
 // Global variables
 // =============================================================
-const _setGlobalSettings = {},
-      _getGlobalSettings = ["debug", "darkMode", "listenerMode", "settingsMenus", "fullwidthMode", "moreActionMenu", "removeSettingsBtn", "disableDiscoverToggle", "hideSidebar", "hideBranding", "displayType", "removePreviews", "removePlaylists", "removeLongTracks", "removeUserActivity", "removeReposts", "tagsArray", "filter", "hiddenOutline", "profileImages", "disableUnfollower", "discoverModules"],
-      _isRunningOpera = /Opera|OPR\//.test(navigator.userAgent),
-      _manifestData = {version: '4.0.0'},
-      _globalConfig = {childList: true},
-      _altConfig = {attributes: true, childList: true, subtree: true},
-      _body = document.querySelector('body'),
-      _app = document.querySelector('#app'),
+const _isRunningOpera = /Opera|OPR\//.test(navigator.userAgent),
+      _manifestData = chrome.runtime.getManifest(),
+      _globalConfig: MutationObserverInit = { childList: true },
+      _altConfig: MutationObserverInit = { attributes: true, childList: true, subtree: true },
+      _body = document.querySelector('body')!,
+      _app = document.querySelector('#app')!,
       _profileURLRegex = /https?:\/\/soundcloud\.com\/((?!stream|charts|discover|you|stations|messages|notifications|pages|pro|settings|people|search|tags|popular|imprint|terms-of-use)[a-zA-Z0-9_-]+)\/?(sets|albums|reposts|tracks|)\/?(?!.+)/,
       _streamURLRegex = /https?:\/\/soundcloud\.com\/stream/,
       _discoverURLRegex = /https?:\/\/soundcloud\.com\/discover/,
-      _defaultFilter = {"artists": [], "tracks": []},
-      _defaultMenus = {"hideFooterMenu": "off", "hideHeaderMenu": "off"},
       _authorQuery = ".soundTitle__username, .chartTrack__username a, .playableTile__usernameHeading, .trackItem__username",
       _trackQuery = ".soundTitle__title, .chartTrack__title a, .playableTile__artworkLink, .trackItem__trackTitle",
       _tagQuery = ".soundTitle__tagContent";
 
-let skipPrevious = false, oldLocation = location.href, debugMode = null;
-
-
+let skipPrevious = false, oldLocation = location.href, debugMode: boolean | null = null,
+    observer: MutationObserver | null = null;
 
 // Get developer status
 getLocalStorage(get => {
@@ -39,33 +31,14 @@ getLocalStorage(get => {
 }, ["debug"]);
 
 // =============================================================
-// Functional JS building blocks
-// =============================================================
-
-const matched = x => ({
-   on: () => matched(x),
-   otherwise: () => x,
-});
-
-const match = x => ({
-   on: (pred, fn) => (pred(x) ? matched(fn(x)) : match(x)),
-   otherwise: fn => fn(x),
-});
-
-// Insert Element node after a reference node
-const insertAfter = (newNode, referenceNode)=> {
-   referenceNode.parentNode.insertBefore(newNode, referenceNode.nextSibling);
-};
-
-// =============================================================
 // Helper functions
 // =============================================================
 
-const _userID = getCookie('i'), _userName = getCookie('p');
+const _userName = getCookie('p');
 
 // Converts a timestamp to a relative time output
-const relativeTime = timestamp => {
-   let output = null;
+const relativeTime = (timestamp: number): string => {
+   let output: string;
    const _minutes = 60,
          _hours = _minutes * 60,
          _days = _hours * 24,
@@ -85,15 +58,15 @@ const relativeTime = timestamp => {
 };
 
 // Run an instance of a mutation observer
-const runObserver = (target, callback, sensitive)=> {
-   const _sensitiveObserver = sensitive || false,
+const runObserver = (target: Node, callback: () => void, sensitive: boolean = false): void => {
+   const _sensitiveObserver = sensitive,
          _useConfig = (_sensitiveObserver) ? _altConfig : _globalConfig;
 
-   window.observer = new MutationObserver(mutations => {
+   observer = new MutationObserver(mutations => {
       if (_sensitiveObserver) callback();
       else {
          const _mutationLength = mutations.length;
-         let hasUpdated = false, mutation = null;
+         let hasUpdated = false, mutation: MutationRecord;
 
          for (let i = 0; i < _mutationLength; i++) {
             mutation = mutations[i];
@@ -109,22 +82,23 @@ const runObserver = (target, callback, sensitive)=> {
 };
 
 // Fetch local extension files
-const fetchFile = (el, file, callback)=> {
-   const _xhr = new XMLHttpRequest();
-   _xhr.open("GET", chrome.extension.getURL(file), true);
-   _xhr.onload = ()=> {
-      if (_xhr.status === 200) {
+const fetchFile = (el: HTMLElement, file: string, callback?: () => void): void => {
+   fetch(chrome.runtime.getURL(file))
+      .then(response => {
+         if (response.ok) return response.text();
+         throw new Error(`${response.status} ${response.statusText}`);
+      })
+      .then(html => {
          if (debugMode) console.log("function fetchFile: File fetched");
-         el.innerHTML = _xhr.responseText;
+         el.innerHTML = html;
          if (callback) return callback();
-      }
-   };
-   _xhr.send();
+      })
+      .catch(error => console.error("YellowCloud fetchFile failed:", error));
 };
 
 // Modal closing animation for the YC menu
-const disassembleSettings = ()=> {
-   const _modal = document.querySelector('#yellowcloud');
+const disassembleSettings = (): void => {
+   const _modal = document.querySelector('#yellowcloud') as HTMLElement;
    _modal.classList.add("invisible");
    _modal.style.overflow = "hidden";
    _app.classList.remove("g-filter-grayscale");
@@ -138,7 +112,7 @@ const disassembleSettings = ()=> {
 };
 
 // Generate mass unfollower checkboxes
-const multiFollow = ()=> {
+const multiFollow = (): void => {
    const _followingUsers = document.querySelectorAll('.userBadgeListItem');
    _followingUsers.forEach(user => {
       const _checkbox = user.querySelector(".userBadgeListItem__checkbox");
@@ -160,22 +134,22 @@ const multiFollow = ()=> {
 };
 
 // Return URL contents after "https://soundcloud.com/"
-const stripLinkDomain = url => {
+const stripLinkDomain = (url: string): string => {
    const _slug = url.replace('https://soundcloud.com/', '');
    return _slug;
 };
 
 // Selects and unselects all mass unfollower checkboxes
-const massSelector = bool => {
-   const massSelectorLoop = ()=> {
+const massSelector = (bool: boolean): void => {
+   const massSelectorLoop = (): void => {
       const _followingSelection = document.querySelectorAll('.badgeList__item');
       _followingSelection.forEach(selected => {
-         const _checkFollowStatus = selected.querySelector('label.userBadgeListItem__checkbox input.sc-checkbox-input');
+         const _checkFollowStatus = selected.querySelector<HTMLInputElement>('label.userBadgeListItem__checkbox input.sc-checkbox-input')!;
          _checkFollowStatus.checked = bool;
       });
    };
    if (bool === true) {
-      let scrollInterval = setInterval(()=> {
+      const scrollInterval = setInterval(()=> {
          const _detectLoadingBlock = document.querySelector('.badgeList.lazyLoadingList .loading');
          if (_detectLoadingBlock)
             window.scrollTo(0, document.body.scrollHeight || document.documentElement.scrollHeight);
@@ -189,8 +163,7 @@ const massSelector = bool => {
 };
 
 // Checks if URL is a playlist URL
-// TODO: find en bedre måde at arbejde med URL
-const isPlaylistURL = url => {
+const isPlaylistURL = (url: string): boolean => {
    const _strips = url.split("/");
    let output = false;
 
@@ -201,28 +174,28 @@ const isPlaylistURL = url => {
 };
 
 // ...
-const moreActionParentClassName = element => {
-   const _moreActionButtonParent = element.closest('.lazyLoadingList'),
-         _parentList = _moreActionButtonParent.querySelector('div > ul > li, ul > li').className,
-         _parentListClassName = '.' + _parentList.split(/\s+/)[0];
+const moreActionParentClassName = (element: Element): string => {
+   const _moreActionButtonParent = element.closest('.lazyLoadingList')!,
+         _parentList = _moreActionButtonParent.querySelector('div > ul > li, ul > li') as HTMLElement,
+         _parentListClassName = '.' + _parentList.className.split(/\s+/)[0];
    return _parentListClassName;
 };
 
 // Insert content into more action menus
-const moreActionMenuContent = trackContainer => {
+const moreActionMenuContent = (trackContainer: Element): void => {
    getLocalStorage(get => {
-      const _moreActionMenu = document.querySelector('.moreActions div'),
+      const _moreActionMenu = document.querySelector('.moreActions div')!,
             _hasPlaylists = trackContainer.querySelector('.playlistTrackCount') || trackContainer.querySelector('.compactTrackList__moreLink'),
             _hasTag = trackContainer.querySelector(_tagQuery),
-            _hasArtist = trackContainer.querySelector(_authorQuery),
-            _hasTrack = trackContainer.querySelector(_trackQuery),
+            _hasArtist = trackContainer.querySelector(_authorQuery) as HTMLAnchorElement | null,
+            _hasTrack = trackContainer.querySelector(_trackQuery) as HTMLAnchorElement | null,
             _moreActionsGroup = document.querySelector('#yellowcloud-moreActions-group'),
             _createMoreActionsGroup = document.createElement("div");
 
       _createMoreActionsGroup.className = "moreActions__group";
       _createMoreActionsGroup.id = "yellowcloud-moreActions-group";
 
-      const renderMoreActionButton = (key, element = null)=> {
+      const renderMoreActionButton = (key: string, element: HTMLAnchorElement | null = null): void => {
          const _buttonID = `yellowcloud-${key}-button`,
                _hasButton = document.querySelector(_buttonID);
          if (!_hasButton) {
@@ -235,7 +208,7 @@ const moreActionMenuContent = trackContainer => {
                _createButton.title = "Go to related tracks";
                _createButton.innerText = "Related tracks";
             } else if (key === "track") {
-               if (isPlaylistURL(element.href)) {
+               if (isPlaylistURL(element!.href)) {
                   _createButton.title = "Click to blacklist this playlist";
                   _createButton.innerText = "Blacklist playlist";
                } else {
@@ -248,16 +221,16 @@ const moreActionMenuContent = trackContainer => {
             }
 
             if (key !== "related") {
-               let value;
-               if (key === "artist" || key === "track") value = element.href;
-               else value = element.innerText;
+               let value: string;
+               if (key === "artist" || key === "track") value = element!.href;
+               else value = element!.innerText;
                _createButton.setAttribute('data-item', value);
             }
 
             if (key === "artist") {
-               if (stripLinkDomain(_hasArtist.href) !== _userName) _createMoreActionsGroup.appendChild(_createButton);
+               if (stripLinkDomain(_hasArtist!.href) !== _userName) _createMoreActionsGroup.appendChild(_createButton);
             } else if (key === "related") {
-               const _url = `/${stripLinkDomain(_hasTrack.href)}/recommended`,
+               const _url = `/${stripLinkDomain(_hasTrack!.href)}/recommended`,
                      _createAnchor = document.createElement("a");
                _createAnchor.href = _url;
                _createAnchor.appendChild(_createButton);
@@ -275,7 +248,7 @@ const moreActionMenuContent = trackContainer => {
       }
 
       if (!disableRelatedMenu && !_hasPlaylists) renderMoreActionButton("related");
-      if (!disableTagMenu && _hasTag) renderMoreActionButton("hashtag", _hasTag);
+      if (!disableTagMenu && _hasTag) renderMoreActionButton("hashtag", _hasTag as HTMLAnchorElement);
       if (!disableArtistMenu && _hasArtist) renderMoreActionButton("artist", _hasArtist);
       if (!disableTrackMenu && _hasTrack) renderMoreActionButton("track", _hasTrack);
 
@@ -286,37 +259,37 @@ const moreActionMenuContent = trackContainer => {
             _artistButton = document.querySelector("#yellowcloud-artist-button"),
             _trackButton = document.querySelector("#yellowcloud-track-button");
 
-      if (!disableTagMenu && _hashtagButton) addTagToFilter(_hashtagButton);
-      if (!disableArtistMenu && _artistButton) addItemToFilter(_artistButton, "artists");
-      if (!disableTrackMenu && _trackButton) addItemToFilter(_trackButton, "tracks");
+      if (!disableTagMenu && _hashtagButton) addTagToFilter(_hashtagButton as HTMLElement);
+      if (!disableArtistMenu && _artistButton) addItemToFilter(_artistButton as HTMLElement, "artists");
+      if (!disableTrackMenu && _trackButton) addItemToFilter(_trackButton as HTMLElement, "tracks");
    });
 };
 
 // Activates filter adder button
-const addItemToFilter = (button, key)=> {
-   const addItemToFilterCallback = ()=> {
+const addItemToFilter = (button: HTMLElement, key: "artists" | "tracks"): void => {
+   const addItemToFilterCallback = (): void => {
       getLocalStorage(get => {
-         let blacklistedElements;
-         const _blacklistItem = button.getAttribute('data-item'),
+         let blacklistedElements: NodeListOf<Element>;
+         const _blacklistItem = button.getAttribute('data-item')!,
                _blacklistData = stripLinkDomain(_blacklistItem),
-               _filterStructure = get.filter || _defaultFilter,
+               _filterStructure = get.filter || defaultFilter,
                _timestamp = Math.floor(Date.now() / 1000),
-               _filterItem = {"slug": _blacklistData, "time": _timestamp};
+               _filterItem: FilterItem = {"slug": _blacklistData, "time": _timestamp};
 
          if (key === "artists") {
             _filterStructure.artists.push(_filterItem);
             blacklistedElements = document.querySelectorAll('.soundTitle__username, .chartTrack__username a, .playableTile__usernameHeading, .trackItem__username');
-         } else if (key === "tracks") {
+         } else {
             _filterStructure.tracks.push(_filterItem);
             blacklistedElements = document.querySelectorAll('.soundTitle__title, .chartTrack__title a, .playableTile__artworkLink, .trackItem__trackTitle');
          }
 
          setLocalStorage(()=> {
-            document.querySelector('.sc-button-more.sc-button.sc-button-active').click();
+            (document.querySelector('.sc-button-more.sc-button.sc-button-active') as HTMLElement).click();
             blacklistedElements.forEach(element => {
-               if (element.href === _blacklistItem) {
+               if ((element as HTMLAnchorElement).href === _blacklistItem) {
                   const _parentClassName = moreActionParentClassName(element);
-                  element.closest(_parentClassName).remove();
+                  element.closest(_parentClassName)!.remove();
                }
             });
          }, {filter : _filterStructure});
@@ -327,21 +300,21 @@ const addItemToFilter = (button, key)=> {
 };
 
 // Adds a tag to the existing tag filter or creates it if it doesn't exist
-const addTagToFilter = button => {
-   const addTagToFilterCallback = ()=> {
+const addTagToFilter = (button: HTMLElement): void => {
+   const addTagToFilterCallback = (): void => {
       getLocalStorage(get => {
-         const _bannedTag = button.getAttribute("data-item"),
+         const _bannedTag = button.getAttribute("data-item")!,
                _tagArray = get.tagsArray || [];
 
          _tagArray.push(_bannedTag);
          setLocalStorage(()=> {
             const _tracksWithTags = document.querySelectorAll('.soundTitle__tagContent');
-            document.querySelector('.sc-button-more.sc-button.sc-button-active').click();
+            (document.querySelector('.sc-button-more.sc-button.sc-button-active') as HTMLElement).click();
 
             _tracksWithTags.forEach(track => {
-               if (track.innerText.toUpperCase() === _bannedTag.toUpperCase()) {
+               if ((track as HTMLElement).innerText.toUpperCase() === _bannedTag.toUpperCase()) {
                   const _parentClassName = moreActionParentClassName(track);
-                  track.closest(_parentClassName).remove();
+                  track.closest(_parentClassName)!.remove();
                }
             });
          }, {tagsArray: _tagArray});
@@ -352,31 +325,30 @@ const addTagToFilter = button => {
 };
 
 // Sorts an array and eliminates any duplicates
-// TODO: Ersat nogle af let variablerne med const
-const eliminateDuplicates = array => {
-   let i, out = [];
-   const _arrayLength = array.length, _obj = {};
+const eliminateDuplicates = (array: string[]): string[] => {
+   let i: string | number;
+   const out: string[] = [];
+   const _arrayLength = array.length, _obj: { [key: string]: number } = {};
 
    for (i = 0; i < _arrayLength; i++) _obj[array[i]] = 0;
-   //array.forEach(entry => _obj[entry] = 0);
    for (i in _obj) out.push(i);
    return out;
 };
 
 // Enabling a .json export and import of YellowCloud settings
-const exportimportInit = get => {
-   const _importElement = document.querySelector('#yellowcloud-import input[type="file"]'),
-         _exportElement = document.querySelector('#yellowcloud-export a');
+const exportimportInit = (get: GlobalSettings): void => {
+   const _importElement = document.querySelector<HTMLInputElement>('#yellowcloud-import input[type="file"]')!,
+         _exportElement = document.querySelector('#yellowcloud-export a')!;
 
    _exportElement.addEventListener("click", ()=> {
-      getLocalStorage(get => {
-         const _exportBlob = new Blob([JSON.stringify(get, null, "\t")], {type: 'application/json'}),
+      getLocalStorage(exported => {
+         const _exportBlob = new Blob([JSON.stringify(exported, null, "\t")], {type: 'application/json'}),
                _exportTemp = document.createElement("a"),
                _exportName = "YellowCloud.json",
                _exportLink = window.URL.createObjectURL(_exportBlob);
 
          document.body.appendChild(_exportTemp);
-         _exportTemp.style = "display: none";
+         _exportTemp.style.display = "none";
          _exportTemp.href = _exportLink;
          _exportTemp.download = _exportName;
          _exportTemp.click();
@@ -384,43 +356,47 @@ const exportimportInit = get => {
       });
    });
 
-   const importRead = e => {
-      const _files = e.target.files,
+   const importRead = (e: Event): void => {
+      const _files = (e.target as HTMLInputElement).files!,
             _reader = new FileReader();
 
       _reader.onload = importPrase;
       _reader.readAsText(_files[0]);
    };
 
-   const importPrase = e => {
-      const _prasedImport = JSON.parse(e.target.result),
+   const importPrase = (e: Event): void => {
+      const _prasedImport = JSON.parse((e.target as FileReader).result as string) as KeyVal,
             _prasedObject = Object.keys(_prasedImport),
             _prasedObjectLength = _prasedObject.length,
-            _importedSettings = {};
+            _importedSettings: KeyVal = {};
 
       for (let option = 0; option < _prasedObjectLength; option++) {
          switch (_prasedObject[option]) {
-            case "discoverModules":
-               const _keyLength = Object.keys(_prasedImport.discoverModules).length,
-                     _tempDiscoverArray = {};
-               for (let key in _prasedImport.discoverModules) {
-                  if (!isNaN(key)) {
-                     if (_prasedImport.discoverModules[key] == "1") _tempDiscoverArray[key] = "1";
+            case "discoverModules": {
+               const _prasedDiscover = _prasedImport.discoverModules as KeyVal,
+                     _tempDiscoverArray: KeyVal = {};
+               for (let key in _prasedDiscover) {
+                  if (!isNaN(Number(key))) {
+                     if (_prasedDiscover[key] == "1") _tempDiscoverArray[key] = "1";
                      else _tempDiscoverArray[key] = "0";
                   }
                }
                _importedSettings.discoverModules = _tempDiscoverArray;
                break;
-            case "displayType":
-               if (_prasedImport.displayType === "list" || _prasedImport.displayType === "grid") _importedSettings.displayType = _prasedImport.displayType;
+            }
+            case "displayType": {
+               const _prasedDisplayType = _prasedImport.displayType as string;
+               if (_prasedDisplayType === "list" || _prasedDisplayType === "grid") _importedSettings.displayType = _prasedDisplayType;
                else _importedSettings.displayType = "default";
                break;
-            case "filter":
-               const _filters = [_prasedImport.filter.artists, _prasedImport.filter.tracks],
+            }
+            case "filter": {
+               const _prasedFilter = _prasedImport.filter as { artists: FilterItem[], tracks: FilterItem[] },
+                     _filters = [_prasedFilter.artists, _prasedFilter.tracks],
                      _filterCount = _filters.length,
-                     _tempFilterObjectContainer = {};
+                     _tempFilterObjectContainer = { artists: [] as FilterItem[], tracks: [] as FilterItem[] };
                for (let f = 0; f < _filterCount; f++) {
-                  const _tempFilterArray = [];
+                  const _tempFilterArray: FilterItem[] = [];
                   for (let key in _filters[f]) {
                      const _tempFilterObject = _filters[f][key],
                            _slug = _tempFilterObject.slug,
@@ -439,24 +415,30 @@ const exportimportInit = get => {
                }
                _importedSettings.filter = _tempFilterObjectContainer;
                break;
-            case "tagsArray":
-               const _tagsArrayLength = _prasedImport.tagsArray.length,
-                     _tempTagArray = [];
-               for (let tag = 0; tag < _tagsArrayLength; tag++) _tempTagArray.push(_prasedImport.tagsArray[tag].toLowerCase());
+            }
+            case "tagsArray": {
+               const _prasedTags = _prasedImport.tagsArray as string[],
+                     _tagsArrayLength = _prasedTags.length,
+                     _tempTagArray: string[] = [];
+               for (let tag = 0; tag < _tagsArrayLength; tag++) _tempTagArray.push(_prasedTags[tag].toLowerCase());
                _importedSettings.tagsArray = eliminateDuplicates(_tempTagArray);
                break;
-            case "moreActionMenu":
-               const _tempMoreActionObject = {};
-               for (let key in _prasedImport.moreActionMenu) {
-                  if (_prasedImport.moreActionMenu[key] == "on") _tempMoreActionObject[key] = _prasedImport.moreActionMenu[key];
+            }
+            case "moreActionMenu": {
+               const _prasedMoreAction = _prasedImport.moreActionMenu as KeyVal,
+                     _tempMoreActionObject: KeyVal = {};
+               for (let key in _prasedMoreAction) {
+                  if (_prasedMoreAction[key] == "on") _tempMoreActionObject[key] = _prasedMoreAction[key];
                   else _tempMoreActionObject[key] = "off";
                }
                _importedSettings.moreActionMenu = _tempMoreActionObject;
                break;
-            default:
-               let setting = _prasedImport[_prasedObject[option]];
+            }
+            default: {
+               let setting = _prasedImport[_prasedObject[option]] as string;
                if (setting != "on") setting = "off";
                _importedSettings[_prasedObject[option]] = setting;
+            }
          }
       }
       setLocalStorage(()=> location.reload(), _importedSettings);
@@ -464,9 +446,9 @@ const exportimportInit = get => {
    _importElement.addEventListener("change", importRead, false);
 };
 
-const manageFooterEnhancerButton = (destruct = false)=> {
+const manageFooterEnhancerButton = (destruct: boolean | string = false): void => {
    const _hasEnhancerButton = document.querySelector('#yellowcloud-button'),
-         _soundPanelInner = document.querySelector('.playControls__inner');
+         _soundPanelInner = document.querySelector('.playControls__inner')!;
 
    if (destruct === true) {
       if (_hasEnhancerButton) {
@@ -484,7 +466,7 @@ const manageFooterEnhancerButton = (destruct = false)=> {
          _yellowCloudContainer.id = "yellowcloud-container";
          _yellowCloudButton.className = "yellowcloud-settings-button sc-button sc-button-medium sc-button-responsive";
          _yellowCloudButton.id = "yellowcloud-button";
-         _yellowCloudButton.tabindex = "0";
+         _yellowCloudButton.tabIndex = 0;
          _yellowCloudButton.innerText = "YellowCloud";
 
          _yellowCloudContainer.appendChild(_yellowCloudButton);
@@ -495,22 +477,22 @@ const manageFooterEnhancerButton = (destruct = false)=> {
 };
 
 // Render a YellowCloud button in the user navigation menu
-const manageHeaderEnhancerButton = (destruct = false)=> {
+const manageHeaderEnhancerButton = (destruct: boolean | string = false): void => {
    const _hasEnhancerMenuItems = document.querySelector('.profileMenu__list.profileMenu__enhancer.sc-list-nostyle'),
-         _userMenu = document.querySelector('.header__userNavUsernameButton');
+         _userMenu = document.querySelector('.header__userNavUsernameButton')!;
 
    if (destruct === true) {
-      _userMenu.removeEventListener("click", manageHeaderEnhancerButton);
+      _userMenu.removeEventListener("click", manageHeaderEnhancerButtonClick);
       if (_hasEnhancerMenuItems) _hasEnhancerMenuItems.remove();
       settingsMenu();
    } else {
       if (!_hasEnhancerMenuItems) {
-         _userMenu.removeEventListener("click", manageHeaderEnhancerButton);
+         _userMenu.removeEventListener("click", manageHeaderEnhancerButtonClick);
 
          const _isMenuActive = document.querySelector('.dropdownMenu.g-z-index-header-menu');
          if (_isMenuActive) {
             if (debugMode) console.log("-> YellowCloud button (Top) rendered");
-            const _profileMenu = document.querySelector('.profileMenu'),
+            const _profileMenu = document.querySelector('.profileMenu')!,
                   _profileMenuEnhancer = document.createElement('ul'),
                   _profileMenuEnhancerItem = document.createElement('li'),
                   _profileMenuEnhancerLink = document.createElement('a');
@@ -531,41 +513,45 @@ const manageHeaderEnhancerButton = (destruct = false)=> {
             if (!_hasEnhancerMenuItems) {
                settingsMenu();
                clearInterval(detectProfileMenuFade);
-               _userMenu.addEventListener("click", manageHeaderEnhancerButton);
+               _userMenu.addEventListener("click", manageHeaderEnhancerButtonClick);
             }
          }, 100);
       }
    }
 };
 
+const manageHeaderEnhancerButtonClick = (): void => manageHeaderEnhancerButton();
+
+type UpdateCallback = (state?: boolean | string, param?: string) => void
+
 // Initializing the settings in the YellowCloud menu
-const settingsInit = ()=> {
+const settingsInit = (): void => {
    if (debugMode) console.log("callback settingsInit: Initializing");
 
-   const _darkModeInput = document.querySelector('#darkMode'),
-         _listenerModeInput = document.querySelector('#listenerMode'),
-         _fullwidthModeInput = document.querySelector('#fullwidthMode'),
-         _profileImagesInput = document.querySelector('#profileImages'),
-         _hideSidebarInput = document.querySelector('#hideSidebar'),
-         _hideBrandingInput = document.querySelector('#hideBranding'),
-         _hideHeaderMenuInput = document.querySelector('#hideHeaderMenu'),
-         _hideFooterMenuInput = document.querySelector('#hideFooterMenu'),
-         _displayTypeInput = document.querySelectorAll('input[name="displayType"]'),
-         _removePreviewsInput = document.querySelector('#removePreviews'),
-         _removePlaylistsInput = document.querySelector('#removePlaylists'),
-         _removeLongTracksInput = document.querySelector('#removeLongTracks'),
-         _removeUserActivityInput = document.querySelector('#removeUserActivity'),
-         _removeRepostsInput = document.querySelector('#removeReposts'),
-         _relatedActionMenuInput = document.querySelector('#relatedActionMenu'),
-         _tagActionMenuInput = document.querySelector('#tagActionMenu'),
-         _artistActionMenuInput = document.querySelector('#artistActionMenu'),
-         _trackActionMenuInput = document.querySelector('#trackActionMenu'),
-         _hiddenOutlineInput = document.querySelector('#hiddenOutline'),
-         _disableUnfollowerInput = document.querySelector('#disableUnfollower'),
-         _disableDiscoverToggleInput = document.querySelector('#disableDiscoverToggle'),
-         _settingsReset = document.querySelector('#yellowcloud-reset'),
+   const _darkModeInput = document.querySelector<HTMLInputElement>('#darkMode')!,
+         _listenerModeInput = document.querySelector<HTMLInputElement>('#listenerMode')!,
+         _fullwidthModeInput = document.querySelector<HTMLInputElement>('#fullwidthMode')!,
+         _profileImagesInput = document.querySelector<HTMLInputElement>('#profileImages')!,
+         _hideSidebarInput = document.querySelector<HTMLInputElement>('#hideSidebar')!,
+         _hideBrandingInput = document.querySelector<HTMLInputElement>('#hideBranding')!,
+         _hideHeaderMenuInput = document.querySelector<HTMLInputElement>('#hideHeaderMenu')!,
+         _hideFooterMenuInput = document.querySelector<HTMLInputElement>('#hideFooterMenu')!,
+         _displayTypeInput = document.querySelectorAll<HTMLInputElement>('input[name="displayType"]'),
+         _removePreviewsInput = document.querySelector<HTMLInputElement>('#removePreviews')!,
+         _removePlaylistsInput = document.querySelector<HTMLInputElement>('#removePlaylists')!,
+         _removeLongTracksInput = document.querySelector<HTMLInputElement>('#removeLongTracks')!,
+         _removeUserActivityInput = document.querySelector<HTMLInputElement>('#removeUserActivity')!,
+         _removeRepostsInput = document.querySelector<HTMLInputElement>('#removeReposts')!,
+         _relatedActionMenuInput = document.querySelector<HTMLInputElement>('#relatedActionMenu')!,
+         _tagActionMenuInput = document.querySelector<HTMLInputElement>('#tagActionMenu')!,
+         _artistActionMenuInput = document.querySelector<HTMLInputElement>('#artistActionMenu')!,
+         _trackActionMenuInput = document.querySelector<HTMLInputElement>('#trackActionMenu')!,
+         _hiddenOutlineInput = document.querySelector<HTMLInputElement>('#hiddenOutline')!,
+         _disableUnfollowerInput = document.querySelector<HTMLInputElement>('#disableUnfollower')!,
+         _disableDiscoverToggleInput = document.querySelector<HTMLInputElement>('#disableDiscoverToggle')!,
+         _settingsReset = document.querySelector('#yellowcloud-reset')!,
          _settingsClose = document.querySelectorAll('.yellowcloud-close-settings'),
-         _settingsArray = [
+         _settingsArray: HTMLInputElement[] = [
             _darkModeInput,
             _listenerModeInput,
             _fullwidthModeInput,
@@ -596,9 +582,8 @@ const settingsInit = ()=> {
 
    // Activates the ability to close the menu by clicking outside of it
    document.addEventListener('mousedown', e => {
-      const _evt = (e === null ? event : e);
-      if (_evt.which === 1 || _evt.button === 0 || _evt.button === 1)
-         if (e.target.id === "yellowcloud") disassembleSettings();
+      if (e.which === 1 || e.button === 0 || e.button === 1)
+         if ((e.target as HTMLElement).id === "yellowcloud") disassembleSettings();
    });
 
    // Activates the reset button
@@ -606,11 +591,11 @@ const settingsInit = ()=> {
       const _warningState = _settingsReset.getAttribute("warning");
       if (_warningState === "true") resetLocalStorage(()=> location.reload());
       else {
-         _settingsReset.setAttribute("warning", true);
-         _settingsReset.innerText = "Are you sure you want to reset?";
+         _settingsReset.setAttribute("warning", "true");
+         _settingsReset.textContent = "Are you sure you want to reset?";
          setTimeout(()=> {
-            _settingsReset.setAttribute("warning", false);
-            _settingsReset.innerText = "Reset all YellowCloud settings";
+            _settingsReset.setAttribute("warning", "false");
+            _settingsReset.textContent = "Reset all YellowCloud settings";
          }, 5000);
       }
    });
@@ -629,7 +614,7 @@ const settingsInit = ()=> {
          if (get.settingsMenus.hideFooterMenu === "on") _hideFooterMenuInput.checked = true;
       } else setLocalStorage(()=> {
          if (debugMode) console.log("-> Setting updated: settingsMenus (Default)");
-      }, {settingsMenus: _defaultMenus});
+      }, {settingsMenus: defaultMenus});
       if (get.displayType === "list") _displayTypeInput[1].checked = true;
       else if (get.displayType === "grid") _displayTypeInput[2].checked = true;
       else _displayTypeInput[0].checked = true;
@@ -655,17 +640,17 @@ const settingsInit = ()=> {
       if (get.disableDiscoverToggle === "on") _disableDiscoverToggleInput.checked = true;
    });
 
-   const updateStream = (state, type) => {
+   const updateStream = (state?: boolean | string, type?: string): void => {
       if (state !== "on") {
          const _streamItems = document.querySelectorAll('.lazyLoadingList > ul, .lazyLoadingList > div > ul');
          _streamItems.forEach(list => {
             const _listItem = list.childNodes;
             _listItem.forEach(el => {
-               const _itemType = el.getAttribute("data-type");
+               const _itemType = (el as Element).getAttribute("data-type");
                if (_itemType) if (_itemType === type) {
-                  el.classList.remove("hidden");
-                  el.removeAttribute("data-type");
-                  el.removeAttribute("data-skip");
+                  (el as Element).classList.remove("hidden");
+                  (el as Element).removeAttribute("data-type");
+                  (el as Element).removeAttribute("data-skip");
                }
             });
          });
@@ -673,23 +658,27 @@ const settingsInit = ()=> {
       frontEndStreamManipulation(true);
    };
 
-   const updateSetting = (element, key, callback = null, param = null)=> {
+   const updateSetting = (element: HTMLInputElement, key: string, callback: UpdateCallback | null = null, param: string | null = null): void => {
       getLocalStorage(get => {
-         const _newSetting = {}, _keySplit = key.split(".");
-         let newState = "on", oldState = get[key], type = null;
+         const _newSetting: KeyVal = {}, _keySplit = key.split(".");
+         const _getRecord = get as KeyVal;
+         const _isNamespaced = key.includes('.');
+         const _namespace = _isNamespaced ? _getRecord[_keySplit[0]] as KeyVal | undefined : undefined;
+         let newState: string = "on", oldState: unknown;
 
-         if (key.match(/[.]/)) oldState = get[_keySplit[0]][_keySplit[1]];
+         if (_isNamespaced) oldState = _namespace?.[_keySplit[1]];
+         else oldState = _getRecord[key];
          if (oldState === "on") newState = "off";
-         if (key.match(/[.]/)) {
-            _newSetting[_keySplit[0]] = get[_keySplit[0]];
+         if (_isNamespaced) {
+            _newSetting[_keySplit[0]] = _namespace ?? {};
             if (_keySplit[0] === "settingsMenus") {
-               if (_keySplit[1] === "hideHeaderMenu") _newSetting[_keySplit[0]].hideHeaderMenu = newState;
-               else if (_keySplit[1] === "hideFooterMenu") _newSetting[_keySplit[0]].hideFooterMenu = newState;
+               if (_keySplit[1] === "hideHeaderMenu") (_newSetting[_keySplit[0]] as KeyVal).hideHeaderMenu = newState;
+               else if (_keySplit[1] === "hideFooterMenu") (_newSetting[_keySplit[0]] as KeyVal).hideFooterMenu = newState;
             } else if (_keySplit[0] === "moreActionMenu") {
-               if (_keySplit[1] === "relatedActionMenu") _newSetting[_keySplit[0]].relatedActionMenu = newState;
-               else if (_keySplit[1] === "tagActionMenu") _newSetting[_keySplit[0]].tagActionMenu = newState;
-               else if (_keySplit[1] === "artistActionMenu") _newSetting[_keySplit[0]].artistActionMenu = newState;
-               else if (_keySplit[1] === "trackActionMenu") _newSetting[_keySplit[0]].trackActionMenu = newState;
+               if (_keySplit[1] === "relatedActionMenu") (_newSetting[_keySplit[0]] as KeyVal).relatedActionMenu = newState;
+               else if (_keySplit[1] === "tagActionMenu") (_newSetting[_keySplit[0]] as KeyVal).tagActionMenu = newState;
+               else if (_keySplit[1] === "artistActionMenu") (_newSetting[_keySplit[0]] as KeyVal).artistActionMenu = newState;
+               else if (_keySplit[1] === "trackActionMenu") (_newSetting[_keySplit[0]] as KeyVal).trackActionMenu = newState;
             }
          } else if (key === "displayType") _newSetting[key] = element.value;
          else _newSetting[key] = newState;
@@ -698,9 +687,9 @@ const settingsInit = ()=> {
             if (debugMode) console.log(_newSetting);
             if (key === "displayType") _body.setAttribute("displaytype", element.value);
             else if (_keySplit[1] === "hideHeaderMenu" || _keySplit[1] === "hideFooterMenu") {
-               if (newState === "on") callback(true);
-               else callback();
-            } else if (param) callback(newState, param);
+               if (newState === "on") { if (callback) callback(true); }
+               else { if (callback) callback(); }
+            } else if (param) { if (callback) callback(newState, param); }
             else {
                const _attributeName = key.toLowerCase();
                if (newState === "on") _body.setAttribute(_attributeName, "");
@@ -741,27 +730,27 @@ const settingsInit = ()=> {
 };
 
 // Initializing the filter lists in the YellowCloud settings menu
-const filterInit = ()=> {
+const filterInit = (): void => {
    if (debugMode) console.log("callback filterInit: Initializing");
-   const _artistBlacklist = document.querySelector('#artist-blacklist'),
-         _trackBlacklist = document.querySelector('#track-blacklist'),
-         _playlistBlacklist = document.querySelector('#playlist-blacklist'),
-         _skipTagsInput = document.querySelector('#skipTags');
+   const _artistBlacklist = document.querySelector('#artist-blacklist')!,
+         _trackBlacklist = document.querySelector('#track-blacklist')!,
+         _playlistBlacklist = document.querySelector('#playlist-blacklist')!,
+         _skipTagsInput = document.querySelector<HTMLInputElement>('#skipTags')!;
 
    getLocalStorage(get => {
-      if (get.tagsArray != null) _skipTagsInput.value = get.tagsArray;
+      if (get.tagsArray != null) _skipTagsInput.value = get.tagsArray.join(',');
       insignia(_skipTagsInput, {delimiter: ',', deletion: true});
 
-      const _target = document.querySelector('.nsg-tags');
+      const _target = document.querySelector('.nsg-tags')!;
       runObserver(_target, ()=> {
-         const _tagList = document.querySelectorAll('.nsg-tag'), _tags = [];
-         _tagList.forEach(tag => _tags.push(tag.innerText));
+         const _tagList = document.querySelectorAll('.nsg-tag'), _tags: string[] = [];
+         _tagList.forEach(tag => _tags.push((tag as HTMLElement).innerText));
 
          setLocalStorage(null, {tagsArray: _tags});
       }, true);
    });
 
-   const filterNameFormatter = string => {
+   const filterNameFormatter = (string: string): string => {
       const _strip = string.split("/");
       let output = _strip[0];
       if (_strip[1] === "sets") output = _strip[2];
@@ -771,12 +760,12 @@ const filterInit = ()=> {
       return output;
    };
 
-   const renderFilterList = (element, key)=> {
+   const renderFilterList = (element: Element, key: string): void => {
       getLocalStorage(get => {
-         let filterArray = [], filterArrayLength = 0;
+         let filterArray: FilterItem[] = [], filterArrayLength = 0;
 
-         const trackArraySort = bool => {
-            const _tempFilterArray = [];
+         const trackArraySort = (bool: boolean): void => {
+            const _tempFilterArray: FilterItem[] = [];
             for (let i = 0; i < filterArrayLength; i++) {
                if (bool === true) if (isPlaylistURL(filterArray[i].slug)) _tempFilterArray.push(filterArray[i]);
                if (bool === false) if (!isPlaylistURL(filterArray[i].slug)) _tempFilterArray.push(filterArray[i]);
@@ -784,9 +773,9 @@ const filterInit = ()=> {
             filterArray = _tempFilterArray;
          };
 
-         const removeObjectByAttribute = (array, attribute, value)=> {
+         const removeObjectByAttribute = (array: FilterItem[], attribute: string, value: string): FilterItem[] => {
             let i = array.length;
-            while (i--) if (array[i] && array[i].hasOwnProperty(attribute) && array[i][attribute] === value) array.splice(i, 1);
+            while (i--) if (array[i] && array[i].hasOwnProperty(attribute) && array[i][attribute as keyof FilterItem] === value) array.splice(i, 1);
             return array;
          };
 
@@ -833,23 +822,22 @@ const filterInit = ()=> {
                element.appendChild(_listItem);
 
                _listItemDelete.addEventListener("click", ()=> {
-                  getLocalStorage(get => {
-                     const _filterObject = get.filter;
+                  getLocalStorage(got => {
+                     const _filterObject = got.filter!;
                      if (key === "artists") removeObjectByAttribute(_filterObject.artists, "slug", filterArray[i].slug);
                      else removeObjectByAttribute(_filterObject.tracks, "slug", filterArray[i].slug);
 
                      setLocalStorage(()=> {
-                        _listItemDelete.closest("li").remove();
-                        const _filterContainers = document.querySelectorAll('.filter-container'),
-                              _filterContainerCount = _filterContainers.length;
+                        _listItemDelete.closest("li")!.remove();
+                        const _filterContainers = document.querySelectorAll('.filter-container');
 
-                           _filterContainers.forEach(element => {
-                              if (!_filterContainers[i].hasChildNodes()) {
-                                 const _emptyMessage = document.createElement("span");
-                                 _emptyMessage.innerHTML = "No " + key + " has been filtered!";
-                                 element.appendChild(_emptyMessage);
-                              }
-                           });
+                        _filterContainers.forEach(container => {
+                           if (!container.hasChildNodes()) {
+                              const _emptyMessage = document.createElement("span");
+                              _emptyMessage.innerHTML = "No " + key + " has been filtered!";
+                              container.appendChild(_emptyMessage);
+                           }
+                        });
                      }, {filter: _filterObject});
                   }, ["filter"]);
                });
@@ -863,9 +851,9 @@ const filterInit = ()=> {
 };
 
 // Initializing the about page in the YellowCloud settings menu
-const aboutInit = ()=> {
+const aboutInit = (): void => {
    if (_isRunningOpera) {
-      const _link = document.querySelector('#webstore-link');
+      const _link = document.querySelector<HTMLAnchorElement>('#webstore-link')!;
       _link.innerText = "Opera addons site";
       _link.href = "#";
       _link.target = "";
@@ -873,28 +861,18 @@ const aboutInit = ()=> {
 };
 
 // Run setup after tab/window reload
-const readyStateCheck = ()=> {
+const readyStateCheck = (): void => {
    setAttributes();
    settingsSetup();
    injectedJavascript();
 };
-document.addEventListener("readystatechange", readyStateCheck);
-
-// Detect new page load
-setInterval(()=> {
-   if (location.href != oldLocation) {
-      if (debugMode) console.log("-=- NEW PAGE LOADED -=-");
-      oldLocation = location.href;
-      readyStateCheck();
-   }
-}, 100);
 
 // =============================================================
 // Main functions
 // =============================================================
 
 // Inserts <body> attributes
-const setAttributes = () => {
+const setAttributes = (): void => {
    if (debugMode) console.log("function setAttributes: Initializing");
 
    getLocalStorage(get => {
@@ -913,16 +891,15 @@ const setAttributes = () => {
 setAttributes();
 
 // Setting up initial functionality
-const settingsSetup = ()=> {
+const settingsSetup = (): void => {
    if (debugMode) console.log("function settingsSetup: Initializing");
 
    const _hasStreamController = document.querySelector('#stream-controller'),
          _hasVersionDisplay = document.querySelector('#version-display'),
-         _soundPanel = document.querySelector('.playControls'),
-         _soundPanelInner = document.querySelector('.playControls__inner'),
-         _announcements = document.querySelector('.announcements.g-z-index-fixed-top'),
-         _userMenu = document.querySelector('.header__userNavUsernameButton'),
-         _logo = document.querySelector('.header__logo.left'),
+         _soundPanel = document.querySelector('.playControls') as HTMLElement,
+         _announcements = document.querySelector('.announcements.g-z-index-fixed-top') as HTMLElement,
+         _userMenu = document.querySelector('.header__userNavUsernameButton')!,
+         _logo = document.querySelector('.header__logo.left')!,
          _followingURLRegex = new RegExp(`https?://soundcloud.com/(${_userName}|you)/follow(ing|ers)`);
 
    // Force-open sound control panel
@@ -942,7 +919,7 @@ const settingsSetup = ()=> {
    getLocalStorage(get => {
       // Setup YellowCloud buttons
       if (typeof get.settingsMenus === "undefined" || get.settingsMenus.hideFooterMenu !== "on") manageFooterEnhancerButton();
-      if (typeof get.settingsMenus === "undefined" || get.settingsMenus.hideHeaderMenu !== "on") _userMenu.addEventListener("click", manageHeaderEnhancerButton);
+      if (typeof get.settingsMenus === "undefined" || get.settingsMenus.hideHeaderMenu !== "on") _userMenu.addEventListener("click", manageHeaderEnhancerButtonClick);
 
       // Render profile navigation changes
       if (location.href.match(_profileURLRegex)) {
@@ -959,7 +936,7 @@ const settingsSetup = ()=> {
                // Generate "Likes" link
                const _hasProfileLikeButton = document.querySelector('#profile-tab-like');
                if (!_hasProfileLikeButton) {
-                  const _getUserSlug = _profileNavTabs.querySelector('.g-tabs-link:first-child').getAttribute('href'),
+                  const _getUserSlug = _profileNavTabs.querySelector('.g-tabs-link:first-child')!.getAttribute('href')!,
                         _createLikeMenu = document.createElement("li"),
                         _createLikeLink = document.createElement("a");
 
@@ -982,48 +959,48 @@ const settingsSetup = ()=> {
       // Render discover module toogle buttons
       if (location.href.match(_discoverURLRegex)) {
          if (get.disableDiscoverToggle !== "on") {
-            let discoverDetector = setInterval(()=> {
+            const discoverDetector = setInterval(()=> {
                const _discoverContainer = document.querySelector('div.modularHome.lazyLoadingList ul.lazyLoadingList__list');
                if (_discoverContainer) {
                   clearInterval(discoverDetector);
-                  const discoverModuleHider = ()=> {
-                     getLocalStorage(get => {
+                  const discoverModuleHider = (): void => {
+                     getLocalStorage(got => {
                         if (debugMode) console.log("function discoverModuleHider: Running");
                         const _discoverModules = _discoverContainer.querySelectorAll('.selectionModule');
                         _discoverModules.forEach((module, i) => {
-                           const _moduleArray = get.discoverModules || {},
-                                 _moduleSectionState = _moduleArray[i] == 1 ? "hidden" : "shown",
-                                 _discoverModuleContainer = module.querySelector('h2.selectionModule__titleText'),
+                           const _moduleArray = got.discoverModules || {},
+                                 _moduleSectionState = _moduleArray[i] == '1' ? "hidden" : "shown",
+                                 _discoverModuleContainer = module.querySelector('h2.selectionModule__titleText')!,
                                  _hasModuleSwitch = _discoverModuleContainer.querySelector('a.hide-discover-section');
                            module.setAttribute("state", _moduleSectionState);
 
                            if (!_hasModuleSwitch) {
-                              const _moduleState = _moduleArray[i] == 1 ? 0 : 1,
-                                    _moduleStateText = _moduleArray[i] == 1 ? "Show this section" : "Hide this section",
+                              const _moduleState = _moduleArray[i] == '1' ? 0 : 1,
+                                    _moduleStateText = _moduleArray[i] == '1' ? "Show this section" : "Hide this section",
                                     _discoverModuleToogle = document.createElement("a");
 
                               _discoverModuleToogle.className = "hide-discover-section";
                               _discoverModuleToogle.innerText = _moduleStateText;
-                              _discoverModuleToogle.setAttribute("section-id", i);
-                              _discoverModuleToogle.setAttribute("section-state", _moduleState);
+                              _discoverModuleToogle.setAttribute("section-id", String(i));
+                              _discoverModuleToogle.setAttribute("section-state", String(_moduleState));
                               _discoverModuleContainer.appendChild(_discoverModuleToogle);
 
-                              const _moduleSwitch = document.querySelector('.hide-discover-section[section-id="'+ i +'"]');
+                              const _moduleSwitch = document.querySelector('.hide-discover-section[section-id="'+ i +'"]') as HTMLElement;
                               _moduleSwitch.addEventListener("click", ()=> {
-                                 getLocalStorage(get => {
-                                    const _sectionID = _moduleSwitch.getAttribute("section-id"),
-                                          _sectionState = _moduleSwitch.getAttribute("section-state"),
-                                          _moduleArray = get.discoverModules || {};
-                                          _moduleArray[_sectionID] = _sectionState;
+                                 getLocalStorage(got2 => {
+                                    const _sectionID = _moduleSwitch.getAttribute("section-id")!,
+                                          _sectionState = _moduleSwitch.getAttribute("section-state")!,
+                                          _moduleArray = got2.discoverModules || {};
+                                    _moduleArray[_sectionID] = _sectionState;
 
                                     setLocalStorage(()=> {
-                                       const _moduleStateText = _moduleArray[_sectionID] == 1 ? "Show this section" : "Hide this section",
-                                             _moduleSectionState = _moduleArray[i] == 1 ? "hidden" : "shown",
-                                             _moduleState = _moduleArray[_sectionID] == 1 ? 0 : 1,
-                                             _moduleContainer = _moduleSwitch.closest('.selectionModule');
+                                       const _moduleStateText = _moduleArray[_sectionID] == '1' ? "Show this section" : "Hide this section",
+                                             _moduleSectionState = _moduleArray[i] == '1' ? "hidden" : "shown",
+                                             _moduleState = _moduleArray[_sectionID] == '1' ? 0 : 1,
+                                             _moduleContainer = _moduleSwitch.closest('.selectionModule')!;
 
                                        _moduleSwitch.innerText = _moduleStateText;
-                                       _moduleSwitch.setAttribute("section-state", _moduleState);
+                                       _moduleSwitch.setAttribute("section-state", String(_moduleState));
                                        _moduleContainer.setAttribute("state", _moduleSectionState);
                                     }, {discoverModules: _moduleArray});
                                  });
@@ -1085,9 +1062,9 @@ const settingsSetup = ()=> {
                   _streamController.appendChild(_textContainer);
                   _streamHeader.appendChild(_streamController);
 
-                  const _defaultDisplay = document.querySelector('.listDisplayToggle.setting-display-tile.default-icon'),
-                        _compactDisplay = document.querySelector('.listDisplayToggle.setting-display-tile.list-icon'),
-                        _gridDisplay = document.querySelector('.listDisplayToggle.setting-display-tile.grid-icon');
+                  const _defaultDisplay = document.querySelector('.listDisplayToggle.setting-display-tile.default-icon')!,
+                        _compactDisplay = document.querySelector('.listDisplayToggle.setting-display-tile.list-icon')!,
+                        _gridDisplay = document.querySelector('.listDisplayToggle.setting-display-tile.grid-icon')!;
 
                   if (get.displayType === "list") _compactDisplay.classList.add("active");
                   else if (get.displayType === "grid") _gridDisplay.classList.add("active");
@@ -1111,67 +1088,16 @@ const settingsSetup = ()=> {
                            _defaultDisplay.classList.add("active");
                         }
 
-
-
-/* View in fullscreen */
-async function openFullscreen() {
-   var elem = document.documentElement;
-  if (elem.requestFullscreen) {
-    await elem.requestFullscreen();
-    //document.exitFullscreen();
-  } else if (elem.mozRequestFullScreen) { /* Firefox */
-     await elem.mozRequestFullScreen();
-    //document.mozCancelFullScreen();
-  } else if (elem.webkitRequestFullscreen) { /* Chrome, Safari and Opera */
-     await elem.webkitRequestFullscreen();
-    //document.webkitExitFullscreen();
-  } else if (elem.msRequestFullscreen) { /* IE/Edge */
-     await elem.msRequestFullscreen();
-    //document.msExitFullscreen();
-  }
-
-  /*const testInter = setInterval(function () {
-    if (document.fullscreenElement ||
- document.webkitFullscreenElement ||
- document.mozFullScreenElement) {
-    clearInterval(testInter);
- closeFullscreen();
-}
-}, 100);*/
-}
-
-document.addEventListener("fullscreenchange", function() {
-  console.log("fullscreenchange event fired!");
-  closeFullscreen();
-});
-
-/* Close fullscreen */
-function closeFullscreen() {
-  if (document.exitFullscreen) {
-     document.exitFullscreen();
-  } else if (document.mozCancelFullScreen) { /* Firefox */
-     document.mozCancelFullScreen();
-  } else if (document.webkitExitFullscreen) { /* Chrome, Safari and Opera */
-     document.webkitExitFullscreen();
-  } else if (document.msExitFullscreen) { /* IE/Edge */
-    document.msExitFullscreen();
-  }
-}
-
-openFullscreen();
-
-
                         setLocalStorage(()=> {
-                           if (chrome.runtime.lastError) alert('Error while saving settings:\n\n' + chrome.runtime.lastError);
                            if (debugMode) console.log(`-> Display mode saved: ${_data}`);
-                        }, {displayType: _data});
+                        }, {displayType: _data!});
                      });
                   });
 
                   _sidebarToggle.addEventListener('click', ()=> {
-                     getLocalStorage(get => {
-                        let output = "on";
-                        if (get.hideSidebar === "on") output = "off";
+                     getLocalStorage(got => {
+                        let output: string = "on";
+                        if (got.hideSidebar === "on") output = "off";
                         setLocalStorage(()=> {
                            if (output === "off") {
                               _body.removeAttribute("hideSidebar");
@@ -1191,7 +1117,7 @@ openFullscreen();
       // Render mass unfollower on the "following" page
       if (location.href.match(_followingURLRegex)) {
          if (get.disableUnfollower !== "on") {
-            let unfollowerInterval = setInterval(()=> {
+            const unfollowerInterval = setInterval(()=> {
                const _hasUnfollowerContainer = document.querySelector('.lazyLoadingList.badgeList ul.lazyLoadingList__list');
                if (_hasUnfollowerContainer) {
                   clearInterval(unfollowerInterval);
@@ -1238,31 +1164,31 @@ openFullscreen();
                      _massUnfollowContainer.appendChild(_textContainer);
 
                      if (_collectionHeader) _collectionHeader.appendChild(_massUnfollowContainer);
-                     else _networkHeader.appendChild(_massUnfollowContainer);
+                     else _networkHeader!.appendChild(_massUnfollowContainer);
                   }
 
                   multiFollow();
                   runObserver(_hasUnfollowerContainer, multiFollow, true);
 
-                  const _confirmSection = document.querySelector('#confirm-unfollow-button'),
-                        _undoSection = document.querySelector('#undo-unfollow-button'),
-                        _selectAll = document.querySelector('#all-unfollow-button');
+                  const _confirmSection = document.querySelector('#confirm-unfollow-button')!,
+                        _undoSection = document.querySelector('#undo-unfollow-button')!,
+                        _selectAll = document.querySelector('#all-unfollow-button')!;
 
                   _confirmSection.addEventListener('click', ()=> {
                      let newFollowCount = 0;
                      const _following = document.querySelectorAll('.badgeList__item');
 
                      _following.forEach(followed => {
-                        const _checkFollowStatus = followed.querySelector('label.userBadgeListItem__checkbox input.sc-checkbox-input');
+                        const _checkFollowStatus = followed.querySelector<HTMLInputElement>('label.userBadgeListItem__checkbox input.sc-checkbox-input')!;
                         if (_checkFollowStatus.checked == true) {
-                           const _closestUnfollowButton = followed.querySelector('.userBadgeListItem .userBadgeListItem__action button.sc-button-follow');
+                           const _closestUnfollowButton = followed.querySelector('.userBadgeListItem .userBadgeListItem__action button.sc-button-follow') as HTMLElement;
                            _closestUnfollowButton.click();
                            newFollowCount++;
                         }
                      });
-                     if (newFollowCount === 1) _confirmSection.innerText = "1 account got unfollowed!";
-                     else _confirmSection.innerText = newFollowCount + " accounts got unfollowed!";
-                     setTimeout(()=> _confirmSection.innerText = "Mass unfollow", 3000);
+                     if (newFollowCount === 1) _confirmSection.textContent = "1 account got unfollowed!";
+                     else _confirmSection.textContent = newFollowCount + " accounts got unfollowed!";
+                     setTimeout(()=> _confirmSection.textContent = "Mass unfollow", 3000);
                   });
                   _undoSection.addEventListener('click', ()=> massSelector(false));
                   _selectAll.addEventListener('click', ()=> massSelector(true));
@@ -1274,7 +1200,7 @@ openFullscreen();
 };
 
 // Rendering YellowCloud menu shell
-const renderSettings = ()=> {
+const renderSettings = (): void => {
    if (debugMode) console.log("function renderSettings: Initializing");
 
    _body.className = "g-overflow-hidden";
@@ -1317,7 +1243,7 @@ const renderSettings = ()=> {
    _modal.style.paddingRight = "0px";
    _modal.style.outline = "none";
    _modal.style.overflow = "hidden";
-   _modal.tabindex = "-1";
+   _modal.tabIndex = -1;
 
    _modalClose.className = "modal__closeButton yellowcloud-close-settings";
    _modalClose.title = "Close";
@@ -1412,12 +1338,12 @@ const renderSettings = ()=> {
    _body.appendChild(_modal);
 
    setTimeout(()=> {_modal.classList.remove("invisible");}, 10);
-   setTimeout(()=> {_modal.style.overflow = null;}, 400);
+   setTimeout(()=> {_modal.style.overflow = "";}, 400);
 
-   fetchFile(_modalPageSettings, '/assets/html/settings.html', settingsInit);
-   fetchFile(_modalPageFilter, '/assets/html/filter.html', filterInit);
-   fetchFile(_modalPageChangelog, '/assets/html/changelog.html');
-   fetchFile(_modalPageAbout, '/assets/html/about.html', aboutInit);
+   fetchFile(_modalPageSettings, '/src/html/settings.html', settingsInit);
+   fetchFile(_modalPageFilter, '/src/html/filter.html', filterInit);
+   fetchFile(_modalPageChangelog, '/src/html/changelog.html');
+   fetchFile(_modalPageAbout, '/src/html/about.html', aboutInit);
 
    // Activates tab logic
    const _tabs = document.querySelectorAll('.tab'),
@@ -1429,9 +1355,9 @@ const renderSettings = ()=> {
          _tabs[i].className = "tab g-tabs-link active";
          const _pages = document.querySelectorAll('.tabPage'),
                _pageCount = _pages.length;
-         for (let j = 0; j < _pageCount; j++) _pages[j].style.display = "none";
-         const _page = _tabs[i].getAttribute('action');
-         document.getElementById(_page).style.display = "block";
+         for (let j = 0; j < _pageCount; j++) (_pages[j] as HTMLElement).style.display = "none";
+         const _page = _tabs[i].getAttribute('action')!;
+         document.getElementById(_page)!.style.display = "block";
       });
    }
 
@@ -1439,7 +1365,7 @@ const renderSettings = ()=> {
 };
 
 // Assigning YC menus to YC buttons
-const settingsMenu = ()=> {
+const settingsMenu = (): void => {
    if (debugMode) console.log("function settingsMenu: Initializing");
    const _settingsButtons = document.querySelectorAll('.yellowcloud-settings-button');
    _settingsButtons.forEach(button => {
@@ -1449,15 +1375,15 @@ const settingsMenu = ()=> {
 };
 
 // Filter user inputed tags, artists and tracks
-const runFilters = ()=> {
+const runFilters = (): void => {
    getLocalStorage(get => {
       const _filters = ["tag", "artist", "track"],
             _filtersLength = _filters.length;
 
       for (let filter = 0; filter < _filtersLength; filter++) {
-         let element = null, data = null,
-         filterFunction = (callback, element, data) => {
-            if (stripLinkDomain(element.href) === data.slug) callback();
+         let element: NodeListOf<Element> | null = null, data: string[] | FilterItem[] | null = null,
+         filterFunction = (callback: () => void, element: Element, data: unknown): void => {
+            if (stripLinkDomain((element as HTMLAnchorElement).href) === (data as FilterItem).slug) callback();
          };
 
          switch (_filters[filter]) {
@@ -1465,7 +1391,7 @@ const runFilters = ()=> {
                element = document.querySelectorAll('.soundTitle__tagContent');
                if (get.tagsArray) data = get.tagsArray;
                filterFunction = (callback, element, data) => {
-                  if (element.innerText.toUpperCase() == data.toUpperCase()) callback(data);
+                  if (element.innerHTML.toUpperCase() == String(data).toUpperCase()) callback();
                };
                break;
             case "artist":
@@ -1484,9 +1410,9 @@ const runFilters = ()=> {
             for (let el = 0; el < _elementLength; el++) {
                for (let i = 0; i < _dataLength; i++) {
                   const _parentClassName = moreActionParentClassName(element[el]),
-                        _parentElement = element[el].closest(_parentClassName);
+                        _parentElement = element[el].closest(_parentClassName)!;
 
-                  filterFunction((value = null) => {
+                  filterFunction((value: string | null = null)=> {
                      _parentElement.setAttribute("data-skip", "true");
                      _parentElement.setAttribute("data-type", "custom_filter");
                      if (value) _parentElement.setAttribute("banned-"+ _filters[filter] +"", value);
@@ -1500,34 +1426,34 @@ const runFilters = ()=> {
    }, ["filter", "tagsArray"]);
 };
 
-const hidePlaylists = ()=> {
+const hidePlaylists = (): void => {
    if (debugMode) console.log("function markPlaylists: Running");
    const _playlists = document.querySelectorAll('.soundList__item .activity div.sound.streamContext');
    _playlists.forEach(playlist => {
       const _getPlaylist = playlist.className;
       if (_getPlaylist.includes("playlist") == true) {
-         let getTrackCountNum, getTrackCount = playlist.querySelectorAll('.compactTrackList__listContainer .compactTrackList__item');
+         let getTrackCountNum: number, getTrackCount = playlist.querySelectorAll('.compactTrackList__listContainer .compactTrackList__item');
          if (getTrackCount.length < 5) getTrackCountNum = getTrackCount.length;
          else {
             const _checkMoreLink = playlist.querySelector('.compactTrackList__moreLink');
-            if (_checkMoreLink) getTrackCountNum = _checkMoreLink.innerText.replace(/\D/g,'');
+            if (_checkMoreLink) getTrackCountNum = Number(_checkMoreLink.innerHTML.replace(/\D/g,''));
             else getTrackCountNum = getTrackCount.length;
          }
-         const _playlistClosest = playlist.closest('.soundList__item');
+         const _playlistClosest = playlist.closest('.soundList__item')!;
          _playlistClosest.setAttribute("data-skip", "true");
          _playlistClosest.setAttribute("data-type", "playlist");
-         _playlistClosest.setAttribute("data-count", getTrackCountNum);
+         _playlistClosest.setAttribute("data-count", String(getTrackCountNum));
          _playlistClosest.classList.add("hidden");
       }
    });
 };
 
-const hidePreviews = ()=> {
+const hidePreviews = (): void => {
    if (debugMode) console.log("function hidePreviews: Running");
    const _previews = document.querySelectorAll('.sc-snippet-badge.sc-snippet-badge-medium.sc-snippet-badge-grey');
    _previews.forEach(preview => {
       if (preview.innerHTML) {
-         const _previewsClosest = preview.closest('.soundList__item');
+         const _previewsClosest = preview.closest('.soundList__item')!;
          _previewsClosest.setAttribute("data-skip", "true");
          _previewsClosest.setAttribute("data-type", "preview");
          _previewsClosest.classList.add("hidden");
@@ -1535,30 +1461,30 @@ const hidePreviews = ()=> {
    });
 };
 
-const hideReposts = ()=> {
+const hideReposts = (): void => {
    if (debugMode) console.log("function hideReposts: Running");
    const _reposts = document.querySelectorAll('.soundContext__repost');
    _reposts.forEach(repost => {
-      const _repostClosest = repost.closest('.soundList__item');
+      const _repostClosest = repost.closest('.soundList__item')!;
       _repostClosest.setAttribute("data-skip", "true");
       _repostClosest.setAttribute("data-type", "repost");
       _repostClosest.classList.add("hidden");
    });
 };
 
-const checkCanvas = ()=> {
+const checkCanvas = (): void => {
    if (debugMode) console.log("function checkCanvas: Running");
    const _soundCanvas = document.querySelectorAll('.sound__waveform .waveform .waveform__layer.waveform__scene');
    _soundCanvas.forEach(canvas => {
       const _selectedCanvas = canvas.querySelectorAll('canvas.g-box-full.sceneLayer');
       _selectedCanvas.forEach(newCanvas => {
-         const _lastElement = _selectedCanvas[_selectedCanvas.length-1],
-               _getCanvas = _lastElement.getContext("2d"),
+         const _lastElement = _selectedCanvas[_selectedCanvas.length-1] as HTMLCanvasElement,
+               _getCanvas = _lastElement.getContext("2d")!,
                _lengthCalc = _lastElement.width - 27,
                _pixelData = _getCanvas.getImageData(_lengthCalc, 27, 1, 1).data;
 
          if (_pixelData[0] === 0 && _pixelData[1] === 0 && _pixelData[2] === 0 && _pixelData[3] === 255) {
-            const _canvasClosest = canvas.closest('.soundList__item');
+            const _canvasClosest = canvas.closest('.soundList__item')!;
             _canvasClosest.setAttribute("data-skip", "true");
             _canvasClosest.setAttribute("data-type", "long");
             _canvasClosest.classList.add("hidden");
@@ -1567,16 +1493,16 @@ const checkCanvas = ()=> {
    });
 };
 
-const checkUserActivity = ()=> {
+const checkUserActivity = (): void => {
    if (debugMode) console.log("function checkUserActivity: Running");
    const _yourTracks = document.querySelectorAll('.soundContext__usernameLink'),
-         _getUsername = document.querySelector('.header__userNavUsernameButton'),
+         _getUsername = document.querySelector('.header__userNavUsernameButton')!,
          _getUsernameHref = _getUsername.getAttribute("href");
 
    _yourTracks.forEach(track => {
       const _yourTrackHref = track.getAttribute("href");
       if (_getUsernameHref === _yourTrackHref) {
-         const _trackClosest = track.closest('.soundList__item');
+         const _trackClosest = track.closest('.soundList__item')!;
          _trackClosest.setAttribute("data-skip", "true");
          _trackClosest.setAttribute("data-type", "yours");
          _trackClosest.classList.add("hidden");
@@ -1584,17 +1510,17 @@ const checkUserActivity = ()=> {
    });
 };
 
-const renderMoreActionCallback = e => {
+const renderMoreActionCallback = (e: Event): void => {
    const _checkMoreActionMenu = document.querySelector('.moreActions #yellowcloud-moreActions-group'),
-         _isButtonActive = e.target.classList.contains("sc-button-active");
+         _isButtonActive = (e.target as HTMLElement).classList.contains("sc-button-active");
    if (!_checkMoreActionMenu && _isButtonActive) {
-      const _parentClassName = moreActionParentClassName(e.target),
-            _trackContainer = e.target.closest(_parentClassName);
+      const _parentClassName = moreActionParentClassName(e.target as Element),
+            _trackContainer = (e.target as Element).closest(_parentClassName)!;
       moreActionMenuContent(_trackContainer);
    }
 };
 
-const renderMoreAction = ()=> {
+const renderMoreAction = (): void => {
    const _moreActionButtons = document.querySelectorAll('button.sc-button-more.sc-button-small');
    _moreActionButtons.forEach(button => {
       button.removeEventListener('click', renderMoreActionCallback);
@@ -1602,8 +1528,8 @@ const renderMoreAction = ()=> {
    });
 };
 
-const frontEndStreamManipulation = (reset = false)=> {
-   if (reset === true) observer.disconnect();
+const frontEndStreamManipulation = (reset: boolean = false): void => {
+   if (reset === true) observer?.disconnect();
    getLocalStorage(get => {
       const _stream = document.querySelectorAll('.lazyLoadingList > ul, .lazyLoadingList > div > ul'),
             _steamLength = _stream.length;
@@ -1630,11 +1556,11 @@ const frontEndStreamManipulation = (reset = false)=> {
 };
 
 // Run music-stream manipulating functions
-const injectedJavascript = ()=> {
+const injectedJavascript = (): void => {
    if (debugMode) console.log("function injectedJavascript: Initializing");
-   const _soundBadge = document.querySelector('.playbackSoundBadge'),
-         _nextControl = document.querySelector('.skipControl__next'),
-         _previousControl = document.querySelector('.skipControl__previous');
+   const _soundBadge = document.querySelector('.playbackSoundBadge')!,
+         _nextControl = document.querySelector('.skipControl__next') as HTMLElement,
+         _previousControl = document.querySelector('.skipControl__previous') as HTMLElement;
 
    // =============================================================
    // Music-stream manipulation functions
@@ -1657,15 +1583,14 @@ const injectedJavascript = ()=> {
                for (let i = 0; i < _getStreamItemLength; i++) {
                   const _getSkipStatus = _getStreamItems[i].getAttribute("data-skip"),
                         _getPlaylistType = _getStreamItems[i].getAttribute("data-playlist"),
-                        _getTitle = _getStreamItems[i].querySelector('.soundTitle__title span'),
-                        _getPlaying = _getStreamItems[i].querySelector('.activity div.sound.streamContext').className;
+                        _getPlaying = (_getStreamItems[i].querySelector('.activity div.sound.streamContext') as HTMLElement | null)?.className;
 
-                  if (_getPlaying.includes("playing") == true) {
+                  if (_getPlaying && _getPlaying.includes("playing") == true) {
                      if (debugMode) console.log("Skip song?: " + _getSkipStatus);
                      if (_getSkipStatus == "true") {
                         _previousControl.addEventListener("click", ()=> skipPrevious = true);
-                        if (_getPlaylistType == true) {
-                           const _skipCount = _getStreamItems[i].getAttribute("data-count");
+                        if (_getPlaylistType == "true") {
+                           const _skipCount = Number(_getStreamItems[i].getAttribute("data-count"));
                            if (skipPrevious == true) for (let t = 0; t < _skipCount; t++) _previousControl.click();
                            else for (let t = 0; t < _skipCount; t++) _nextControl.click();
                         } else {
@@ -1680,3 +1605,26 @@ const injectedJavascript = ()=> {
       }
    }, 100);
 };
+
+// =============================================================
+// Bootstrapping
+// =============================================================
+
+// Run the setup once the page has fully loaded
+const onReadyStateChange = (): void => {
+   if (document.readyState === 'complete') {
+      document.removeEventListener('readystatechange', onReadyStateChange);
+      readyStateCheck();
+   }
+};
+if (document.readyState === 'complete') readyStateCheck();
+else document.addEventListener('readystatechange', onReadyStateChange);
+
+// Detect new page load (SoundCloud is a single page application)
+setInterval(()=> {
+   if (location.href != oldLocation) {
+      if (debugMode) console.log("-=- NEW PAGE LOADED -=-");
+      oldLocation = location.href;
+      readyStateCheck();
+   }
+}, 100);

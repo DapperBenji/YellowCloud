@@ -1,10 +1,10 @@
 import { Configuration } from 'webpack'
 import { merge } from 'webpack-merge'
-const { commonConfig } = require('./webpack.common.ts')
+import commonConfig from './webpack.common'
 
-const devConfig = merge<Configuration>(commonConfig, {
+const developmentConfig: Configuration = merge<Configuration>(commonConfig, {
    mode: 'development',
    devtool: 'inline-source-map'
 })
 
-export default devConfig
+export default developmentConfig

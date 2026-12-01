@@ -1,13 +1,11 @@
-const path = require('path')
-const SizePlugin = require('size-plugin')
-const WebpackBuildNotifierPlugin = require('webpack-build-notifier')
-const ForkTsCheckerWebpackPlugin = require('fork-ts-checker-webpack-plugin')
+import path from 'path'
 import { Configuration } from 'webpack'
+import ForkTsCheckerWebpackPlugin from 'fork-ts-checker-webpack-plugin'
 
-export const commonConfig: Configuration = {
+const commonConfig: Configuration = {
    entry: {
-      //'./src/scripts/background.ts',
-      main: './src/scripts/main.js',
+      background: './src/scripts/background.ts',
+      main: './src/scripts/main.ts',
       popup: './src/scripts/popup.ts'
    },
    module: {
@@ -16,31 +14,13 @@ export const commonConfig: Configuration = {
             test: /\.tsx?$/,
             use: 'ts-loader',
             exclude: /node_modules/
-         },
-      ]
-   },
-   optimization: {
-      splitChunks: {
-         cacheGroups: {
-            chunks: 'all',
-            vendor: {
-               test: /[\\/]node_modules[\\/](insignia)[\\/]/,
-               name: 'vendor',
-            }
          }
-      }
+      ]
    },
    resolve: {
       extensions: ['.ts', '.js']
    },
    plugins: [
-      new SizePlugin(),
-      new WebpackBuildNotifierPlugin({
-         title: 'YellowCloud',
-         logo: path.resolve('./src/static/icons/logo-48.png'),
-         suppressSuccess: true,
-         sound: false
-      }),
       new ForkTsCheckerWebpackPlugin()
    ],
    output: {
@@ -51,3 +31,6 @@ export const commonConfig: Configuration = {
       clean: true
    }
 }
+
+export default commonConfig
+export { commonConfig }
