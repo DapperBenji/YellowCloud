@@ -1,45 +1,46 @@
-
-import { getGlobalSettings } from './constants'
+import { getLocalStorage, setLocalStorage, match } from './helpers'
 import { SettingType, Setting, KeyVal } from './types'
-import { match } from './helpers'
+import { GlobalSettings } from './types'
 
-const body = document.getElementById('body')
-const submit = document.getElementById('submit')
+const body = document.getElementById('body')!
+const submit = document.getElementById('submit')!
 
 const settings: Setting[] = [
    new Setting('darkMode'),
    new Setting('fullwidthMode'),
    new Setting('listenerMode'),
-   new Setting('hideHeaderMenu'),
-   new Setting('hideFooterMenu'),
+   new Setting('hideHeaderMenu', 'settingsMenus'),
+   new Setting('hideFooterMenu', 'settingsMenus'),
    new Setting('hideSidebar'),
-   // new Setting('hideTheUpload'),
    new Setting('hideBranding'),
-   new Setting('input[name="displayType"]', null, SettingType.Display),
+   new Setting('profileImages'),
+   new Setting('input[name="displayType"]', undefined, SettingType.Display),
    new Setting('removePreviews'),
    new Setting('removePlaylists'),
    new Setting('removeLongTracks'),
    new Setting('removeUserActivity'),
    new Setting('removeReposts'),
-   new Setting('hiddenOutline'),
-   new Setting('profileImages'),
    new Setting('relatedActionMenu', 'moreActionMenu'),
    new Setting('tagActionMenu', 'moreActionMenu'),
    new Setting('artistActionMenu', 'moreActionMenu'),
    new Setting('trackActionMenu', 'moreActionMenu'),
-   new Setting('disableUnfollower', 'settingsMenus'),
-   new Setting('disableDiscoverToggle', 'settingsMenus')
+   new Setting('hiddenOutline'),
+   new Setting('disableUnfollower'),
+   new Setting('disableDiscoverToggle')
 ]
 
-chrome.storage.sync.get(getGlobalSettings, get => {
+// Populate the popup with the current settings
+getLocalStorage((get: GlobalSettings) => {
+   const stored = get as KeyVal
+
    settings.forEach((setting: Setting) => {
-      const checkSetting: string = setting.namespace ?
-         get[`${setting.namespace}.${setting.selector}`] :
-         get[setting.selector]
-      
+      const current: unknown = setting.namespace ?
+         (stored[setting.namespace] as KeyVal | undefined)?.[setting.selector] :
+         stored[setting.selector]
+
       match(setting.type)
          .on((x: SettingType) => x === SettingType.Default, () => {
-            if (checkSetting === 'on') {
+            if (current === 'on') {
                setting.getElement().checked = true
             }
          })
@@ -52,40 +53,33 @@ chrome.storage.sync.get(getGlobalSettings, get => {
 })
 
 // Detect dark mode
-chrome.storage.sync.get(['darkMode'], get => {
-   
+getLocalStorage(get => {
    if (get.darkMode === 'on') body.setAttribute('darkmode', '')
-})
+}, ['darkMode'])
 
-// Populate settings dialogbox
-
+// Store all options in browser storage
 submit.addEventListener('click', ()=> {
-   const setGlobalSettings = {} as KeyVal
-   settings.forEach((setting: Setting) => {
+   const updated: KeyVal = {}
 
+   settings.forEach((setting: Setting) => {
       match(setting.type)
          .on((x: SettingType) => x === SettingType.Default, () => {
-            if (setting.getElement().checked !== true) {
-               setGlobalSettings[setting.selector] = 'off'
+            if (setting.namespace) {
+               const target = (updated[setting.namespace] as KeyVal | undefined) ?? {}
+               target[setting.selector] = setting.getElement().checked ? 'on' : 'off'
+               updated[setting.namespace] = target
+            } else {
+               updated[setting.selector] = setting.getElement().checked ? 'on' : 'off'
             }
          })
          .on((x: SettingType) => x === SettingType.Display, () => {
-            const elements = setting.getElement() as HTMLInputElement[]
-            console.log(elements)
-            elements.forEach(elm => {
+            setting.getDisplayElements().forEach(elm => {
                if (elm.checked === true) {
-                  setGlobalSettings[setting.selector] = elm.value
+                  updated[setting.selector] = elm.value
                }
             })
          })
    })
 
-   console.log(setGlobalSettings)
-
-   /*
-   // Store all options in chrome
-   chrome.storage.sync.set(setGlobalSettings, ()=> {
-      if (chrome.runtime.lastError) alert('Error settings:\n\n'+chrome.runtime.lastError);
-      else location.reload();
-   });*/
-});
+   setLocalStorage(()=> location.reload(), updated)
+})

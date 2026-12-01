@@ -1,21 +1,25 @@
 {
    "manifest_version": 3,
-   "version": "4.0",
+   "version": "4.0.0",
    "name": "YellowCloud | Darkmode and more for SoundCloud®",
    "short_name": "YC",
    "description": "YellowCloud offers loads of customizations enhancing the SoundCloud® experience.",
    "homepage_url": "https://dapperbenji.com/yellowcloud",
+   "minimum_chrome_version": "88",
    "icons": {
       "16": "src/static/icons/icon-16.png",
       "48": "src/static/icons/icon-48.png",
       "128": "src/static/icons/icon-128.png"
    },
    "content_scripts": [ {
-      "js": ["init.js"],
+      "js": ["dist/main.js"],
       "css" : ["src/css/style.css"],
       "matches": ["*://soundcloud.com/*"],
       "run_at": "document_idle"
    } ],
+   "background": {
+      "service_worker": "dist/background.js"
+   },
    "action": {
       "default_icon": {
          "19": "src/static/browser_action/icon-19.png",
@@ -24,22 +28,15 @@
       "default_title": "YellowCloud for SoundCloud®",
       "default_popup": "src/html/popup.html"
    },
-   "permissions": ["storage", "webNavigation", "activeTab"],
+   "permissions": ["storage"],
    "optional_permissions": ["unlimitedStorage"],
    "host_permissions": [
-      "https://soundcloud.com/",
-      "*://*/*"
+      "https://soundcloud.com/"
    ],
    "web_accessible_resources": [{
       "resources": [
-         "src/html/*",
-         "src/scripts/insignia.min.js",
-         "src/scripts/main.js"
+         "src/html/*"
       ],
-      "matches": ["https://soundcloud.com/*"],
-      "extension_ids": [
-         "fbdlmbhemipjmnkikilolfjbdkpfogba",
-         "lcfikpnamgogopoehcodockddjhdifdc"
-      ]
+      "matches": ["https://soundcloud.com/*"]
    }]
 }
