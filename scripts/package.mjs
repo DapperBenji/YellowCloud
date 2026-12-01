@@ -1,7 +1,7 @@
-// Packages the Chrome Web Store upload zip from the production build output.
+// Packages the Chrome Web Store upload zip from the Vite build output.
 // Run "npm run prod" (or "npm run export") before this script.
 import { createRequire } from 'node:module'
-import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
+import { readFileSync, readdirSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 
 const require = createRequire(import.meta.url)
@@ -21,19 +21,15 @@ const walk = (dir) => {
    return files
 }
 
-const addFile = (rel) => {
-   if (!existsSync(join(root, rel))) {
-      throw new Error(`Missing file: ${rel} — run "npm run prod" first`)
-   }
-   zip.addFile(rel, readFileSync(join(root, rel)))
+// The Vite build output in dist/ is the complete, self-contained extension.
+// Files are added at the zip root (without the dist/ prefix).
+const distFiles = walk('dist')
+if (!distFiles.includes('dist/manifest.json')) {
+   throw new Error('dist/manifest.json is missing — run "npm run prod" first')
 }
-
-addFile('manifest.json')
-walk('dist').forEach(addFile)
-walk('src/html').forEach(addFile)
-walk('src/static').forEach(addFile)
-addFile('src/css/style.css')
-addFile('src/css/popup.css')
+distFiles.forEach(rel => {
+   zip.addFile(rel.replace(/^dist\//, ''), readFileSync(join(root, rel)))
+})
 
 const zipName = `yellowcloud-${manifest.version}.zip`
 zip.writeZip(join(root, zipName))

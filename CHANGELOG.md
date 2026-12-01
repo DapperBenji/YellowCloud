@@ -3,15 +3,15 @@
 All notable changes to this project will be documented in this file.
 
 ### Version 4.0
-- Finished the TypeScript rewrite: the main content script is now fully typed and bundled with webpack.
+- Finished the TypeScript rewrite: the main content script is now fully typed and bundled with Vite (@crxjs/vite-plugin), including a dev server with content script HMR.
 - Migrated to Manifest V3, ready for the current Chrome Web Store requirements:
   - Background runs as a service worker.
   - Removed the broad `*://*/*` host permission and unused permissions (`webNavigation`, `activeTab`); only `storage` and `https://soundcloud.com/` remain.
   - The content script is registered directly in the manifest instead of being injected via `<script>` tags (removes the deprecated `chrome.extension` API usage).
   - Web accessible resources narrowed to the settings HTML, exposed to SoundCloud only.
-  - Added `minimum_chrome_version` (88).
+  - Added `minimum_chrome_version` (91).
 - The settings popup now saves to the same storage (`chrome.storage.local`) as the in-page menu.
-- New build pipeline: `npm run dev` / `watch` / `prod` / `export`, where `export` produces a ready-to-upload Chrome Web Store zip.
+- New build pipeline: `npm run start` (HMR dev server) / `dev` / `watch` / `prod` / `export`, where `export` produces a ready-to-upload Chrome Web Store zip.
 
 ### Version 3.6
 - Fixed "more action" buttons failed rendering.
