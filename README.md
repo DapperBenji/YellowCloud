@@ -6,20 +6,23 @@ Project page: [dapperbenji.com/yellowcloud](https://dapperbenji.com/yellowcloud)
 
 ## Development
 
-YellowCloud is a Manifest V3 Chrome extension written in TypeScript and bundled with webpack.
+YellowCloud is a Manifest V3 Chrome extension written in TypeScript and bundled with [Vite](https://vite.dev) ([@crxjs/vite-plugin](https://crxjs.dev/vite-plugin)).
 
 ```
 npm install
-npm run watch   # development build with source maps (rebuilds on change)
-npm run prod    # production build
+npm run start   # Vite dev server with content script HMR (load dist/ as unpacked)
+npm run dev     # one-off development build with source maps
+npm run watch   # development build that rebuilds on change
+npm run prod    # typecheck + production build
 npm run export  # production build + Chrome Web Store upload zip (yellowcloud-<version>.zip)
 ```
 
-The webpack build outputs to `dist/`. The repository root is the extension root, so you can load it as an unpacked extension directly:
+The Vite build outputs the complete, self-contained extension to `dist/` — the manifest is generated there with all paths rewritten. To load the extension unpacked:
 
-1. Open `chrome://extensions`
-2. Enable "Developer mode"
-3. "Load unpacked" → select the repository root
+1. Run `npm run dev` (or `start`)
+2. Open `chrome://extensions`
+3. Enable "Developer mode"
+4. "Load unpacked" → select the `dist/` folder
 
 ## Uploading to the Chrome Web Store
 
@@ -33,9 +36,9 @@ The webpack build outputs to `dist/`. The repository root is the extension root,
 - `src/html/` — settings popup and in-page menu pages
 - `src/css/` — extension styles
 - `src/static/` — icons
-- `manifest.json` — extension manifest (Manifest V3)
-- `webpack.*.ts` — webpack configurations
-- `scripts/package.mjs` — builds the Chrome Web Store upload zip
+- `manifest.json` — source manifest; entry points reference the TypeScript sources and are rewritten at build time
+- `vite.config.ts` — Vite configuration (crxjs plugin, stable output file names)
+- `scripts/package.mjs` — builds the Chrome Web Store upload zip from `dist/`
 
 ## Credits
 
